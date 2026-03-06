@@ -31,7 +31,7 @@ def build_mcp_config(jira_url: str, jira_username: str, jira_token: str) -> dict
                 "JIRA_USERNAME": jira_username,
                 "JIRA_API_TOKEN": jira_token,
             },
-            "tools": ["*"],
+            "tools": ["jira_search", "jira_get_issue"],
             "timeout": 30000,
         }
     }
