@@ -1,0 +1,7 @@
+.env
+default_app/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/

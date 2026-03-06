@@ -1,0 +1,18 @@
+[project]
+name = "jiramcpbatch"
+version = "0.1.0"
+description = "Process Jira tickets and update a codebase using GitHub Copilot SDK"
+requires-python = ">=3.11"
+dependencies = [
+    "github-copilot-sdk",
+]
+
+[project.scripts]
+jiramcpbatch = "jiramcpbatch.cli:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
