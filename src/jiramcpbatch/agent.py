@@ -129,29 +129,48 @@ async def process_ticket(
     await session.destroy()
 
 
+async def _run_once(client, mcp_config, args, jql, processed: set[str]) -> set[str]:
+    """Run a single discovery + processing pass. Returns updated processed set."""
+    print(f"=== Discovering tickets (JQL: {jql}) ===\n")
+    ticket_keys = await discover_tickets(
+        client, mcp_config, args.model, jql, args.max_tickets
+    )
+    # In auto mode, skip already processed tickets
+    new_keys = [k for k in ticket_keys if k not in processed]
+    print(f"\n\n=== Found {len(ticket_keys)} ticket(s), {len(new_keys)} new: {', '.join(new_keys) or 'none'} ===\n")
+
+    if not new_keys:
+        return processed
+
+    for i, key in enumerate(new_keys, 1):
+        print(f"\n{'='*60}")
+        print(f"=== Processing ticket {i}/{len(new_keys)}: {key} ===")
+        print(f"{'='*60}\n")
+        await process_ticket(client, mcp_config, args.model, key, args.dry_run)
+        print(f"\n=== Completed: {key} ===")
+        processed.add(key)
+
+    return processed
+
+
 async def run_agent(args: Namespace) -> None:
     mcp_config = build_mcp_config(args.jira_url, args.jira_username, args.jira_token)
     client = await create_client(args.codebase_path)
 
     try:
         jql = args.jql or "status = 'To Do' ORDER BY created DESC"
+        auto = getattr(args, "auto", False)
+        interval = getattr(args, "auto_interval", 60)
+        processed: set[str] = set()
 
-        print(f"=== Discovering tickets (JQL: {jql}) ===\n")
-        ticket_keys = await discover_tickets(
-            client, mcp_config, args.model, jql, args.max_tickets
-        )
-        print(f"\n\n=== Found {len(ticket_keys)} ticket(s): {', '.join(ticket_keys)} ===\n")
-
-        if not ticket_keys:
-            print("No tickets found. Exiting.")
-            return
-
-        for i, key in enumerate(ticket_keys, 1):
-            print(f"\n{'='*60}")
-            print(f"=== Processing ticket {i}/{len(ticket_keys)}: {key} ===")
-            print(f"{'='*60}\n")
-            await process_ticket(client, mcp_config, args.model, key, args.dry_run)
-            print(f"\n=== Completed: {key} ===")
+        if auto:
+            print(f"=== Auto mode enabled (interval: {interval}s) ===\n")
+            while True:
+                processed = await _run_once(client, mcp_config, args, jql, processed)
+                print(f"\n=== Next poll in {interval}s (Ctrl+C to stop) ===\n")
+                await asyncio.sleep(interval)
+        else:
+            await _run_once(client, mcp_config, args, jql, processed)
 
     finally:
         await client.stop()

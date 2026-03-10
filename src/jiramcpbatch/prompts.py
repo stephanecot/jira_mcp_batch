@@ -8,6 +8,7 @@ Return at most {max_tickets} tickets. For each ticket, list:
 - Summary
 - Status
 - Priority
+- Created date (format: YYYY-MM-DD)
 
 Format the results as a numbered list. Include the ticket key at the start of each line.
 Do NOT read the full details of each ticket yet — just list them.

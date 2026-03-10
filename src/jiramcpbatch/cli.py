@@ -55,6 +55,18 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Describe changes without editing files",
     )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        default=False,
+        help="Auto mode: poll Jira every --auto-interval seconds for new tickets",
+    )
+    parser.add_argument(
+        "--auto-interval",
+        type=int,
+        default=60,
+        help="Polling interval in seconds for auto mode (default: 60)",
+    )
     return parser.parse_args()
 
 
