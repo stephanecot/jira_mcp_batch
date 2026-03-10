@@ -22,7 +22,7 @@ logging.basicConfig(
 logger = logging.getLogger("jiramcpbatch-gui")
 
 from PyQt6.QtCore import QThread, QTimer, pyqtSignal, Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -382,6 +382,7 @@ class MainWindow(QMainWindow):
         self._worker: QThread | None = None
         self._ticket_keys: list[str] = []
         self._processed_keys: set[str] = set()
+        self._ticket_cache: dict[str, str] = {}  # ticket_key -> detail text
 
         # Auto mode timer
         self._auto_timer = QTimer(self)
@@ -390,11 +391,15 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(16, 16, 16, 8)
+        layout.setSpacing(12)
 
         # -- Connection settings --
         settings_group = QGroupBox("Connexion Jira")
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        form.setVerticalSpacing(10)
+        form.setHorizontalSpacing(12)
 
         input_height = 40
 
@@ -471,7 +476,7 @@ class MainWindow(QMainWindow):
         self.auto_interval.setMinimumHeight(input_height)
         auto_row.addWidget(self.auto_interval)
         self.auto_status_label = QLabel("")
-        self.auto_status_label.setStyleSheet("color: gray;")
+        self.auto_status_label.setStyleSheet("color: #98a2b3; font-style: italic;")
         auto_row.addWidget(self.auto_status_label)
         auto_row.addStretch()
         form.addRow(auto_row)
@@ -483,10 +488,29 @@ class MainWindow(QMainWindow):
 
         # -- Test + Discover buttons --
         btn_top_row = QHBoxLayout()
-        self.test_btn = QPushButton("Tester la connexion")
+        self.test_btn = QPushButton("  Tester la connexion  ")
+        self.test_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #ffffff; color: #344054;
+                border: 1px solid #d0d5dd; border-radius: 8px;
+                font-weight: 500; padding: 10px 24px;
+            }
+            QPushButton:hover { background-color: #f9fafb; border-color: #98a2b3; }
+            QPushButton:pressed { background-color: #f2f4f7; }
+        """)
         self.test_btn.clicked.connect(self._on_test_connection)
         btn_top_row.addWidget(self.test_btn)
-        self.discover_btn = QPushButton("Rechercher les tickets")
+        self.discover_btn = QPushButton("  Rechercher les tickets  ")
+        self.discover_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #528bff; color: #ffffff;
+                border: none; border-radius: 8px;
+                font-weight: 600; padding: 10px 28px;
+            }
+            QPushButton:hover { background-color: #3d6fe0; }
+            QPushButton:pressed { background-color: #2d5bc7; }
+            QPushButton:disabled { background-color: #b0c4ff; }
+        """)
         self.discover_btn.clicked.connect(self._on_discover)
         btn_top_row.addWidget(self.discover_btn)
         btn_top_row.addStretch()
@@ -511,6 +535,9 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.ticket_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.ticket_table.setAlternatingRowColors(True)
+        self.ticket_table.verticalHeader().setVisible(False)
+        self.ticket_table.setShowGrid(False)
         self.ticket_table.cellClicked.connect(self._on_ticket_click)
         self.ticket_table.cellDoubleClicked.connect(self._on_ticket_double_click)
         tickets_layout.addWidget(self.ticket_table)
@@ -521,7 +548,17 @@ class MainWindow(QMainWindow):
         select_all_btn.clicked.connect(self._select_all)
         deselect_all_btn = QPushButton("Tout deselectionner")
         deselect_all_btn.clicked.connect(self._deselect_all)
-        self.apply_btn = QPushButton("Appliquer la selection")
+        self.apply_btn = QPushButton("  Appliquer la selection  ")
+        self.apply_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #12b76a; color: #ffffff;
+                border: none; border-radius: 8px;
+                font-weight: 600; padding: 10px 24px;
+            }
+            QPushButton:hover { background-color: #0e9f5c; }
+            QPushButton:pressed { background-color: #0b8a4f; }
+            QPushButton:disabled { background-color: #a6f4c5; color: #ffffff; }
+        """)
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self._on_apply)
         btn_row.addWidget(select_all_btn)
@@ -535,20 +572,36 @@ class MainWindow(QMainWindow):
         # Ticket detail panel (right)
         detail_widget = QWidget()
         detail_layout = QVBoxLayout(detail_widget)
-        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.setContentsMargins(4, 0, 0, 0)
+        detail_layout.setSpacing(8)
 
         self.detail_header = QLabel("Cliquez sur un ticket pour voir son contenu")
         self.detail_header.setWordWrap(True)
-        self.detail_header.setStyleSheet("font-size: 14px; padding: 4px;")
+        self.detail_header.setStyleSheet(
+            "font-size: 15px; font-weight: 600; color: #1d2939; "
+            "padding: 10px 12px; background-color: #f9fafb; "
+            "border: 1px solid #e4e7ec; border-radius: 8px;"
+        )
         detail_layout.addWidget(self.detail_header)
 
         self.detail_text = QTextEdit()
+        self.detail_text.setObjectName("detailText")
         self.detail_text.setReadOnly(True)
         self.detail_text.setFont(QFont("Menlo", 12))
         self.detail_text.setPlaceholderText("Contenu du ticket...")
         detail_layout.addWidget(self.detail_text)
 
-        self.apply_single_btn = QPushButton("Appliquer ce ticket")
+        self.apply_single_btn = QPushButton("  Appliquer ce ticket  ")
+        self.apply_single_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #12b76a; color: #ffffff;
+                border: none; border-radius: 8px;
+                font-weight: 600; padding: 10px 24px;
+            }
+            QPushButton:hover { background-color: #0e9f5c; }
+            QPushButton:pressed { background-color: #0b8a4f; }
+            QPushButton:disabled { background-color: #a6f4c5; color: #ffffff; }
+        """)
         self.apply_single_btn.setEnabled(False)
         self.apply_single_btn.clicked.connect(self._on_apply_detail)
         detail_layout.addWidget(self.apply_single_btn)
@@ -561,8 +614,9 @@ class MainWindow(QMainWindow):
 
         # Log output (bottom)
         self.log_output = QTextEdit()
+        self.log_output.setObjectName("logOutput")
         self.log_output.setReadOnly(True)
-        self.log_output.setFont(QFont("Menlo", 11))
+        self.log_output.setFont(QFont("Menlo", 12))
         main_splitter.addWidget(self.log_output)
 
         main_splitter.setStretchFactor(0, 2)
@@ -575,6 +629,33 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage("Pret")
 
     # -- helpers --
+
+    @staticmethod
+    def _make_item(text: str) -> QTableWidgetItem:
+        """Create a read-only table item with dark text."""
+        item = QTableWidgetItem(text)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        item.setForeground(QBrush(QColor("#1d2939")))
+        return item
+
+    _STATUS_COLORS = {
+        "En attente": "#667085",   # gray
+        "Chargement...": "#667085",
+        "En cours...": "#f79009",  # orange
+        "Termine": "#12b76a",      # green
+        "Erreur": "#f04438",       # red
+    }
+
+    def _make_status_item(self, status: str) -> QTableWidgetItem:
+        """Create a colored status item."""
+        item = QTableWidgetItem(status)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        color = self._STATUS_COLORS.get(status, "#1d2939")
+        item.setForeground(QBrush(QColor(color)))
+        font = item.font()
+        font.setBold(True)
+        item.setFont(font)
+        return item
 
     def _selected_model(self) -> str:
         return self.model_combo.currentText().split(" (")[0]
@@ -636,7 +717,7 @@ class MainWindow(QMainWindow):
     # -- discover --
 
     def _on_discover(self):
-        err = self._validate_all_fields()
+        err = self._validate_jira_fields()
         if err:
             QMessageBox.warning(self, "Champ manquant", err)
             return
@@ -645,12 +726,11 @@ class MainWindow(QMainWindow):
         self.log_output.clear()
         self.ticket_table.setRowCount(0)
         self._ticket_keys = []
+        self._ticket_cache.clear()
         self.status_bar.showMessage("Recherche des tickets en cours...")
 
-        codebase = str(Path(self.codebase_path.text().strip()).resolve())
-
         worker = DiscoverWorker(
-            codebase_path=codebase,
+            codebase_path=str(Path.cwd()),
             jira_url=self.jira_url.text().strip(),
             jira_username=self.jira_username.text().strip(),
             jira_token=self.jira_token.text().strip(),
@@ -673,16 +753,11 @@ class MainWindow(QMainWindow):
         for row, key in enumerate(keys):
             cb = QCheckBox(key)
             cb.setChecked(True)
+            cb.setStyleSheet("color: #1d2939;")
             self.ticket_table.setCellWidget(row, 0, cb)
-            name_item = QTableWidgetItem("Chargement...")
-            name_item.setFlags(name_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.ticket_table.setItem(row, 1, name_item)
-            date_item = QTableWidgetItem("")
-            date_item.setFlags(date_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.ticket_table.setItem(row, 2, date_item)
-            status_item = QTableWidgetItem("En attente")
-            status_item.setFlags(status_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.ticket_table.setItem(row, 3, status_item)
+            self.ticket_table.setItem(row, 1, self._make_item("Chargement..."))
+            self.ticket_table.setItem(row, 2, self._make_item(""))
+            self.ticket_table.setItem(row, 3, self._make_status_item("En attente"))
         self.apply_btn.setEnabled(len(keys) > 0)
         self.status_bar.showMessage(f"{len(keys)} ticket(s) trouve(s)")
 
@@ -693,9 +768,7 @@ class MainWindow(QMainWindow):
             if isinstance(cb, QCheckBox):
                 key = cb.text()
                 summary = summaries.get(key, "—")
-                item = QTableWidgetItem(summary)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.ticket_table.setItem(row, 1, item)
+                self.ticket_table.setItem(row, 1, self._make_item(summary))
 
     def _on_dates_fetched(self, dates: dict):
         for row in range(self.ticket_table.rowCount()):
@@ -703,9 +776,7 @@ class MainWindow(QMainWindow):
             if isinstance(cb, QCheckBox):
                 key = cb.text()
                 date_str = dates.get(key, "")
-                item = QTableWidgetItem(date_str)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.ticket_table.setItem(row, 2, item)
+                self.ticket_table.setItem(row, 2, self._make_item(date_str))
 
     # -- apply --
 
@@ -746,7 +817,7 @@ class MainWindow(QMainWindow):
         for row in range(self.ticket_table.rowCount()):
             cb = self.ticket_table.cellWidget(row, 0)
             if isinstance(cb, QCheckBox) and cb.text() == key:
-                self.ticket_table.setItem(row, 3, QTableWidgetItem(status))
+                self.ticket_table.setItem(row, 3, self._make_status_item(status))
                 break
 
     # -- ticket detail (right panel) --
@@ -763,7 +834,12 @@ class MainWindow(QMainWindow):
         pass
 
     def _fetch_ticket_detail(self, ticket_key: str):
-        err = self._validate_all_fields()
+        # Return cached result if available
+        if ticket_key in self._ticket_cache:
+            self._on_ticket_fetched(ticket_key, self._ticket_cache[ticket_key])
+            return
+
+        err = self._validate_jira_fields()
         if err:
             QMessageBox.warning(self, "Champ manquant", err)
             return
@@ -773,9 +849,8 @@ class MainWindow(QMainWindow):
         self.apply_single_btn.setEnabled(False)
         self.status_bar.showMessage(f"Chargement de {ticket_key}...")
 
-        codebase = str(Path(self.codebase_path.text().strip()).resolve())
         worker = FetchTicketWorker(
-            codebase_path=codebase,
+            codebase_path=str(Path.cwd()),
             jira_url=self.jira_url.text().strip(),
             jira_username=self.jira_username.text().strip(),
             jira_token=self.jira_token.text().strip(),
@@ -789,6 +864,7 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _on_ticket_fetched(self, ticket_key: str, text: str):
+        self._ticket_cache[ticket_key] = text
         self.detail_header.setText(f"<b>{ticket_key}</b>")
         self.detail_text.setPlainText(text)
         self._detail_ticket_key = ticket_key
@@ -876,7 +952,7 @@ class MainWindow(QMainWindow):
             self._auto_timer.start(interval_ms)
             self._processed_keys.clear()
             self.auto_status_label.setText("Auto actif")
-            self.auto_status_label.setStyleSheet("color: green; font-weight: bold;")
+            self.auto_status_label.setStyleSheet("color: #12b76a; font-weight: 600; font-style: normal;")
             self.status_bar.showMessage(f"Mode auto active (toutes les {self.auto_interval.value()}s)")
             # Lancer une premiere recherche immediatement
             self._on_auto_tick()
@@ -890,11 +966,10 @@ class MainWindow(QMainWindow):
             return  # skip if a worker is already running
         self._append_log(f"\n--- Auto: recherche de nouveaux tickets ---\n")
         self.status_bar.showMessage("Auto: recherche en cours...")
-
-        codebase = str(Path(self.codebase_path.text().strip()).resolve())
+        self._auto_pending_keys: list[str] = []
 
         worker = DiscoverWorker(
-            codebase_path=codebase,
+            codebase_path=str(Path.cwd()),
             jira_url=self.jira_url.text().strip(),
             jira_username=self.jira_username.text().strip(),
             jira_token=self.jira_token.text().strip(),
@@ -907,16 +982,26 @@ class MainWindow(QMainWindow):
         worker.ticket_summaries.connect(self._on_summaries_fetched)
         worker.ticket_dates.connect(self._on_dates_fetched)
         worker.error.connect(self._on_worker_error)
+        # Wait for DiscoverWorker to fully finish before starting processing
+        worker.finished.connect(self._on_auto_discover_finished)
         self._worker = worker
+        self._discover_worker = worker  # keep reference alive
         worker.start()
 
     def _on_auto_tickets_found(self, keys: list[str]):
         new_keys = [k for k in keys if k not in self._processed_keys]
         # Update table with all keys
         self._on_tickets_found(keys)
-
+        # Save pending keys — processing starts after DiscoverWorker finishes
+        self._auto_pending_keys = new_keys
         if not new_keys:
             self._append_log("Auto: aucun nouveau ticket.\n")
+
+    def _on_auto_discover_finished(self):
+        """Called when DiscoverWorker is fully done. Start processing new tickets."""
+        self._discover_worker = None  # release reference
+        new_keys = getattr(self, "_auto_pending_keys", [])
+        if not new_keys:
             self.status_bar.showMessage(
                 f"Auto: aucun nouveau ticket. Prochaine recherche dans {self.auto_interval.value()}s"
             )
@@ -924,6 +1009,7 @@ class MainWindow(QMainWindow):
 
         self._append_log(f"Auto: {len(new_keys)} nouveau(x) ticket(s): {', '.join(new_keys)}\n")
         self.status_bar.showMessage(f"Auto: traitement de {len(new_keys)} ticket(s)...")
+        logger.info("Auto: starting ProcessWorker for %s", new_keys)
 
         codebase = str(Path(self.codebase_path.text().strip()).resolve())
         worker = ProcessWorker(
@@ -983,16 +1069,185 @@ def main():
     _load_dotenv()
     app = QApplication(sys.argv)
     app.setStyleSheet("""
+        /* ── Global ── */
+        QMainWindow {
+            background-color: #f5f7fa;
+        }
+        QWidget {
+            font-family: "SF Pro Text", "Helvetica Neue", "Segoe UI", sans-serif;
+        }
+
+        /* ── Inputs ── */
         QLineEdit, QSpinBox, QComboBox {
             font-size: 14px;
-            padding: 6px;
+            padding: 8px 12px;
+            border: 1px solid #d0d5dd;
+            border-radius: 8px;
+            background-color: #ffffff;
+            color: #1d2939;
+            selection-background-color: #528bff;
         }
+        QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
+            border: 2px solid #528bff;
+            padding: 7px 11px;
+        }
+        QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
+            background-color: #f2f4f7;
+            color: #98a2b3;
+        }
+        QComboBox::drop-down {
+            border: none;
+            padding-right: 8px;
+        }
+
+        /* ── Labels ── */
+        QLabel {
+            font-size: 14px;
+            color: #344054;
+        }
+
+        /* ── Group Box ── */
+        QGroupBox {
+            font-size: 15px;
+            font-weight: 600;
+            color: #1d2939;
+            border: 1px solid #e4e7ec;
+            border-radius: 12px;
+            margin-top: 16px;
+            padding: 20px 16px 12px 16px;
+            background-color: #ffffff;
+        }
+        QGroupBox::title {
+            subcontrol-origin: margin;
+            subcontrol-position: top left;
+            padding: 4px 12px;
+            background-color: #528bff;
+            color: #ffffff;
+            border-radius: 6px;
+            left: 12px;
+        }
+
+        /* ── Buttons ── */
         QPushButton {
             font-size: 14px;
-            padding: 6px 14px;
+            font-weight: 500;
+            padding: 8px 20px;
+            border: 1px solid #d0d5dd;
+            border-radius: 8px;
+            background-color: #ffffff;
+            color: #344054;
         }
-        QLabel, QCheckBox, QGroupBox {
+        QPushButton:hover {
+            background-color: #f9fafb;
+            border-color: #98a2b3;
+        }
+        QPushButton:pressed {
+            background-color: #f2f4f7;
+        }
+        QPushButton:disabled {
+            background-color: #f9fafb;
+            color: #d0d5dd;
+            border-color: #e4e7ec;
+        }
+
+        /* ── Checkboxes ── */
+        QCheckBox {
             font-size: 14px;
+            color: #344054;
+            spacing: 8px;
+        }
+        QCheckBox::indicator {
+            width: 18px;
+            height: 18px;
+            border: 2px solid #d0d5dd;
+            border-radius: 4px;
+            background-color: #ffffff;
+        }
+        QCheckBox::indicator:checked {
+            background-color: #528bff;
+            border-color: #528bff;
+        }
+        QCheckBox::indicator:hover {
+            border-color: #528bff;
+        }
+
+        /* ── Table ── */
+        QTableWidget {
+            border: 1px solid #e4e7ec;
+            border-radius: 8px;
+            background-color: #ffffff;
+            gridline-color: #f2f4f7;
+            selection-background-color: #eff4ff;
+            selection-color: #1d2939;
+            font-size: 13px;
+        }
+        QTableWidget::item {
+            padding: 6px 10px;
+            border-bottom: 1px solid #f2f4f7;
+        }
+        QTableWidget::item:alternate {
+            background-color: #f9fafb;
+        }
+        QHeaderView::section {
+            background-color: #f9fafb;
+            color: #475467;
+            font-size: 13px;
+            font-weight: 600;
+            padding: 8px 10px;
+            border: none;
+            border-bottom: 2px solid #e4e7ec;
+        }
+
+        /* ── Log output ── */
+        QTextEdit#logOutput {
+            background-color: #1e2433;
+            color: #e0e6f0;
+            border: 1px solid #e4e7ec;
+            border-radius: 8px;
+            padding: 8px;
+            font-size: 12px;
+        }
+
+        /* ── Detail panel ── */
+        QTextEdit#detailText {
+            background-color: #ffffff;
+            color: #1d2939;
+            border: 1px solid #e4e7ec;
+            border-radius: 8px;
+            padding: 8px;
+        }
+
+        /* ── Splitter ── */
+        QSplitter::handle {
+            background-color: #e4e7ec;
+        }
+        QSplitter::handle:horizontal {
+            width: 3px;
+            margin: 4px 2px;
+            border-radius: 1px;
+        }
+        QSplitter::handle:vertical {
+            height: 3px;
+            margin: 2px 4px;
+            border-radius: 1px;
+        }
+        QSplitter::handle:hover {
+            background-color: #528bff;
+        }
+
+        /* ── Status bar ── */
+        QStatusBar {
+            background-color: #ffffff;
+            color: #667085;
+            border-top: 1px solid #e4e7ec;
+            font-size: 13px;
+            padding: 4px 8px;
+        }
+
+        /* ── Spin box buttons ── */
+        QSpinBox::up-button, QSpinBox::down-button {
+            border: none;
+            width: 20px;
         }
     """)
     window = MainWindow()
